@@ -4,8 +4,9 @@ import json
 from urllib.parse import urljoin,quote,urlsplit
 from zoneinfo import ZoneInfo
 from bs4 import BeautifulSoup
-from feeds import parse_links,parse_markdown,parse_catalog,candidate,COMMUNITY,ELFHOSTED,FMHY_BACKUP,public_candidate
+from feeds import parse_links,parse_markdown,parse_catalog,candidate,section_status,site_status,COMMUNITY,ELFHOSTED,FMHY_BACKUP,public_candidate
 from network import valid_url
+from providers import adapter_for
 from store import now
 
 DIRECTORIES={'reddit':'https://www.reddit.com/r/Piracy/wiki/megathread/movies_and_tv/',
@@ -97,8 +98,18 @@ class Discovery:
             for item in self.store.get('directory:'+name,[]):
                 entry=merged.setdefault(item['id'],{**item,'origins':[]})
                 if item['origin'] not in entry['origins']:entry['origins'].append(item['origin'])
+        health=self.store.get('health',{})
         for item in merged.values():
-            item.update(states.get(item['id'],{'status':'queued' if item.get('manifest') else 'unsupported','reason':'Awaiting verification' if item.get('manifest') else 'Website adapter required'}))
+            # Snapshots predate newer adapters, so match websites at read time.
+            adapter=None if item.get('manifest') else adapter_for(item['url'])
+            if adapter:
+                working=health.get(adapter,{}).get('enabled',False)
+                item.update({'adapter':adapter,'status':'enabled' if working else 'unavailable',
+                             'reason':'Playback adapter verified' if working else 'Playback adapter has no verified stream yet'})
+                continue
+            fixed=None if item.get('manifest') else site_status(item['url']) or section_status(item.get('section'))
+            default={'status':'queued','reason':'Awaiting verification'} if item.get('manifest') else                     {'status':fixed[0],'reason':fixed[1]} if fixed else {'status':'unsupported','reason':'Website adapter required'}
+            item.update(states.get(item['id'],default))
         return [public_candidate(i) if public else i for i in merged.values()]
 
     def counts(self):

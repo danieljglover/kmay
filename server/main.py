@@ -15,14 +15,23 @@ from providers import Providers, HOSTED, OPEN_FILM
 from relay import Relay
 from verification import probe as verify_media
 from health import refresh_health, allowed, save_health
-from feeds import stream_types
+from feeds import stream_types, eligibility
+import resolution
+import speech_model
+import speech
+import audio
 from comparison import Comparisons
+from live import Live
+from live_api import router as live_router
+from trailers import Trailers
+from trailer_api import router as trailer_router
 
 DATA = Path(os.environ.get('KMAY_DATA', 'data'))
 TOKEN = os.environ.get('KMAY_TOKEN', '')
-store = network = providers = relay = discovery = None
+store = network = providers = relay = discovery = trailers = None
 refresh_task = None
 comparisons = None
+live = None
 
 
 async def probe(stream):
@@ -33,22 +42,47 @@ async def health():
     await refresh_health(network, providers, store, discovery)
 
 
+def load_addons(database, config):
+    """Apply exclusions from older databases before the first post-upgrade search."""
+    addons = database.get('addons')
+    if addons is None:
+        addons = json.loads(config.read_text()) if config.exists() else []
+    states = database.get('candidate_states', {})
+    for addon in addons:
+        if (states.get(addon['id'], {}).get('status') == 'language_pending'
+                or audio.declared(addon) is False):
+            addon['language_blocked'] = True
+    return addons
+
+
 @asynccontextmanager
 async def lifespan(app):
-    global store, network, providers, relay, discovery, comparisons
+    global store, network, providers, relay, discovery, comparisons, live, trailers
     if not TOKEN.strip():
         raise RuntimeError('Set KMAY_TOKEN to a non-empty passphrase')
+    # Load weights before the first comparison so model startup does not use a
+    # provider's playback budget. A missing detector must never allow a film.
+    if speech_model.installed():
+        await asyncio.to_thread(speech.model)
     DATA.mkdir(parents=True, exist_ok=True)
     store = Store(DATA / 'kmay.sqlite3')
     network = Network()
     await network.start()
     config = DATA / 'addons.json'
-    providers = Providers(network, store.get('addons', json.loads(config.read_text()) if config.exists() else []))
+    providers = Providers(network, load_addons(store, config))
     relay = Relay(network)
+    trailers = Trailers(network)
     comparisons = Comparisons(network, providers, relay)
+    live = Live(store, network, providers, relay)
+    live_task = asyncio.create_task(live.schedule())
     discovery = Discovery(network, store, health)
     task = asyncio.create_task(discovery.schedule())
     yield
+    live_task.cancel()
+    if live.task:
+        live.task.cancel()
+        with suppress(asyncio.CancelledError): await live.task
+    with suppress(asyncio.CancelledError): await live_task
     task.cancel()
     if refresh_task:
         refresh_task.cancel()
@@ -57,12 +91,14 @@ async def lifespan(app):
     with suppress(asyncio.CancelledError):
         await task
     await comparisons.close()
+    await relay.close()
     await providers.close()
     await network.close()
     store.close()
 
 
-app = FastAPI(title='KMay proxy', version='1.2.0', lifespan=lifespan, docs_url=None, redoc_url=None)
+VERSION = '1.8.0'
+app = FastAPI(title='KMay proxy', version=VERSION, lifespan=lifespan, docs_url=None, redoc_url=None)
 
 
 def authenticate(authorization: str = Header(default='')):
@@ -77,15 +113,19 @@ def healthz():
 
 @app.get('/v1/status', dependencies=[Depends(authenticate)])
 async def status():
-    return {'api_version':1, 'version':'1.2.0', 'last_successful_update':store.get('last_successful_update'),
+    return {'api_version':1, 'version':VERSION, 'features':{'trailers':1, 'english_audio':1},
+            'speech_ready':speech_model.installed(), 'last_successful_update':store.get('last_successful_update'),
             'refreshing':discovery.lock.locked(), 'discovery':store.get('discovery'),
             'relay_requests':relay.requests, 'relay_bytes':relay.bytes, 'active_requests':relay.active,
+            'live_retries':relay.live_retries, 'invalid_upstream':relay.invalid_upstream,
+            'cached_live_manifests':relay.cached_live_manifests,
+            'live_renewals':relay.live_renewals, 'live_renewal_failures':relay.live_renewal_failures,
             'providers':store.get('health', {}), 'source_counts':discovery.counts()}
 
 
 @app.get('/v1/providers', dependencies=[Depends(authenticate)])
 async def provider_list():
-    supported = [{'id':key, **value} for key,value in HOSTED.items()]
+    supported = [{'id':key, 'name':value['name'], 'domain':value['domain']} for key,value in HOSTED.items()]
     supported += [{'id':'open-film', 'name':'Blender open film'}]
     supported += [{'id':a['id'], 'name':a['name']} for a in providers.addons]
     checks = store.get('health', {})
@@ -111,6 +151,9 @@ async def register_addon(manifest_url):
     resources=manifest.get('resources',[])
     if not manifest.get('id') or not manifest.get('name') or not any(r=='stream' or isinstance(r,dict) and r.get('name')=='stream' for r in resources):
         raise ValueError('Add-on must support stream responses')
+    status, reason = eligibility(manifest)
+    if status == 'language_pending':
+        raise ValueError(reason)
     key='addon-'+hashlib.sha256(manifest_url.encode()).hexdigest()[:16]
     addon={'id':key,'name':manifest['name'],'manifest':manifest_url,'capabilities':stream_types(manifest),'managed_by':'manual'}
     providers.addons=[a for a in providers.addons if a['id']!=key]+[addon]
@@ -136,16 +179,19 @@ class Resolve(BaseModel):
     type: Literal['movie','series']
     id: str = Field(min_length=1, max_length=200)
     tmdb_id: str | None = Field(default=None, pattern=r'^\d{1,12}$')
-    season: int | None = Field(default=None, ge=1, le=1000)
+    season: int | None = Field(default=None, ge=0, le=1000)
     episode: int | None = Field(default=None, ge=1, le=10000)
     provider_id: str | None = Field(default=None, max_length=100)
+    # Comparisons only: where playback will start, and whether the app waits for a buffer test of the top streams.
+    start_seconds: float | None = Field(default=None, ge=0, le=86400)
+    buffer_test: bool = False
 
 
 @app.post('/v1/comparisons', status_code=202, dependencies=[Depends(authenticate)])
 async def compare(title: Resolve, request: Request):
     checks = store.get('health', {})
     candidates = [{'id': p, 'name': value['name']} for p, value in HOSTED.items()]
-    candidates += [{'id': a['id'], 'name': a['name']} for a in providers.addons]
+    candidates += [{'id': a['id'], 'name': a['name']} for a in providers.addons if not a.get('language_blocked')]
     candidates = [p for p in candidates if allowed(checks.get(p['id'], {}), title.type)]
     if title.id in ('bbb', 'open:bbb'):
         candidates = [{'id': 'open-film', 'name': 'Blender open film'}]
@@ -174,7 +220,7 @@ async def comparison_action(key: str, action: Literal['finish', 'cancel']):
 async def resolve(title: Resolve, request: Request):
     checks = store.get('health', {})
     is_open_film=title.id in ('bbb','open:bbb')
-    available = ['open-film'] if is_open_film else [*HOSTED, *[a['id'] for a in providers.addons]]
+    available = ['open-film'] if is_open_film else [*HOSTED, *[a['id'] for a in providers.addons if not a.get('language_blocked')]]
     if title.provider_id:
         if title.provider_id not in available:
             raise HTTPException(400, 'Unknown provider')
@@ -191,16 +237,25 @@ async def resolve(title: Resolve, request: Request):
                 for stream in resolved[:6]:
                     try:
                         await probe(stream)
-                        streams.append(relay.create(provider, stream, str(request.base_url).rstrip('/')))
+                        result = relay.create(provider, stream, str(request.base_url).rstrip('/'))
+                        size = stream.get('width'), stream.get('height')
+                        result['resolution'] = resolution.label(*size)
+                        order = (stream.get('episode') == 'unknown', -resolution.quality(*size))
+                        streams.append((order, result))
                     except Exception as exc:
                         errors.append({'provider':provider, 'error':safe_error(exc)})
-                if any(s['provider_id']==provider for s in streams):
+                if streams:
                     save_health(store,provider,title.type)
         except Exception as exc:
             errors.append({'provider':provider, 'error':safe_error(exc)})
-    return {'streams':streams, 'errors':errors, 'providers':[]}
+    ordered = [result for _,result in sorted(streams, key=lambda pair:pair[0])]
+    return {'streams':ordered, 'errors':errors, 'providers':[]}
 
 
 @app.api_route('/relay/{sid}/{rid}/{tail:path}', methods=['GET','HEAD'])
 async def media(sid: str, rid: str, tail: str, request: Request):
     return await relay.serve(sid, rid, tail, request)
+
+
+app.include_router(live_router(lambda: live, authenticate))
+app.include_router(trailer_router(lambda: trailers, authenticate))

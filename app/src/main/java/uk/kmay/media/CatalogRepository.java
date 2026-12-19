@@ -22,6 +22,28 @@ final class CatalogRepository {
     }
     static Catalog films() { return new Catalog(Net.CATALOG,"movie","top","Films",true,true); }
     static Catalog series() { return new Catalog(Net.CATALOG,"series","top","Series",true,true); }
+
+    /** Discovery lists from the "Streaming Catalogs" Stremio add-on, set up for the UK. The add-on keeps them current.
+     *  The path segment is base64 of "nfx,bbc,dnp,amp,itv,atp,al4::GB:0:0:1:GB": services, RPDB key (none), country,
+     *  timestamp, Netflix global Top 10 (off), Netflix country Top 10 (on) and its country. */
+    static final String TRENDING="https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club/bmZ4LGJiYyxkbnAsYW1wLGl0dixhdHAsYWw0OjpHQjowOjA6MTpHQg==";
+    static final String[][] SERVICES={{"nfx","Netflix"},{"bbc","BBC iPlayer"},{"dnp","Disney+"},{"amp","Prime Video"},{"itv","ITVX"},{"atp","Apple TV+"},{"al4","Channel 4"}};
+    /** Netflix's UK Top 10, for "series" or "movie". */
+    static Catalog topTen(String type) { return new Catalog(TRENDING,type,"netflix-top10-GB",type.equals("movie")?"Top 10 films":"Top 10 shows",false,false); }
+    static Catalog trending(String service,String type,String name) { return new Catalog(TRENDING,type,service,name,false,false); }
+    /** Takes from each list in turn (shows and films alike), skipping repeats and lists that failed to load. */
+    static List<JSONObject> interleave(List<List<JSONObject>> lists,int limit) {
+        List<JSONObject> out=new ArrayList<>();Set<String> seen=new HashSet<>();
+        for(int i=0;out.size()<limit;i++) {
+            boolean more=false;
+            for(List<JSONObject> list:lists) {
+                if(list==null||i>=list.size())continue;more=true;
+                JSONObject item=list.get(i);if(seen.add(item.optString("type")+":"+item.optString("id"))&&out.size()<limit)out.add(item);
+            }
+            if(!more)break;
+        }
+        return out;
+    }
     static List<Catalog> addons(LibraryStore store) {
         List<Catalog> out=new ArrayList<>();
         for(JSONObject addon:Net.objects(store.array("addons"))) {

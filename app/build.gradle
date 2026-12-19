@@ -1,16 +1,18 @@
 plugins { id 'com.android.application' }
 def signing = new Properties()
 def signingFile = rootProject.file('.signing/signing.properties')
+if (!signingFile.exists()) signingFile = new File(System.getProperty('user.home'), '.config/kmay/signing/signing.properties')
 if (signingFile.exists()) signingFile.withInputStream { signing.load(it) }
 android {
     namespace 'uk.kmay.media'
     compileSdk 35
-    defaultConfig { applicationId 'uk.kmay.media'; minSdk 23; targetSdk 35; versionCode 7; versionName '2.1.2'; testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner' }
+    buildFeatures { buildConfig true }
+    defaultConfig { applicationId 'uk.kmay.media'; minSdk 23; targetSdk 35; versionCode 14; versionName '2.6.0'; testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner' }
     compileOptions { coreLibraryDesugaringEnabled true; sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     signingConfigs { personal { if (signingFile.exists()) { storeFile file(signing.storeFile); storePassword signing.storePassword; keyAlias signing.keyAlias; keyPassword signing.keyPassword } } }
     buildTypes {
         debug { applicationIdSuffix '.debug' }
-        release { minifyEnabled false; signingConfig signingConfigs.personal }
+        release { minifyEnabled false; if (signingFile.exists()) signingConfig signingConfigs.personal }
     }
 }
 dependencies {

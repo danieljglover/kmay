@@ -1,51 +1,44 @@
 # KMay
 
-A remote-friendly Android / Fire TV media player with an optional self-hosted media proxy.
+KMay is a remote-friendly Android and Fire TV media player with an optional self-hosted media proxy.
 
-[Download the signed APK](https://github.com/danieljglover/kmay/releases/latest/download/kmay.apk) · [Releases](https://github.com/danieljglover/kmay/releases)
+[Download the signed APK](https://github.com/danieljglover/kmay/releases/latest/download/kmay.apk) · [Releases](https://github.com/danieljglover/kmay/releases) · [Downloader code 5527034](https://aftv.news/5527034)
 
-Downloader code: **5527034** · Short link: [aftv.news/5527034](https://aftv.news/5527034). This points to the latest APK release.
+## Install or update
 
-## Install
+On an Android-based Fire TV, enter **5527034** in Downloader, open the APK and choose **Install**. Keep KMay installed when updating to preserve your settings and watch history. Open **Settings** to confirm the installed version. Android 6 or later is required.
 
-Use Downloader on a compatible Android-based Fire TV to open the APK download link, allow Downloader to install apps, and install KMay. Android 6 or later is required. Vega OS does not run this Android APK.
+If you use proxy mode, **upgrade the [media proxy](server/README.md) to 1.8.0 or later first**. Older players also benefit from the server checks. KMay 2.6.0 checks for speech verification before using a proxy for film or episode playback.
 
-For a self-hosted proxy, open **Settings → Manage sources → Configure server**, enter your server URL including port 8788 and its access token, then select **Test and save**. The device must be able to reach that server on your network. Credentials are not bundled with this release.
+In **Settings > Manage sources > Configure server**, enter the server URL including port 8788 and the access token. Choose **Test and save**. For an existing connection, **Test server connection** reports whether English dialogue checks are ready.
+
+## How playback works
+
+- The proxy filters source labels, isolates an eligible soundtrack and checks dialogue from different parts of the programme with a local speech model. It prefers British English when available and accepts other English accents.
+- Audio must pass before speed and buffer testing. The player tries the highest-quality verified streams first, taking account of which can sustain playback. Lower-resolution sources are offered separately when needed.
+- If no source passes, the player explains why and offers a retry. Picking a provider manually, finishing a comparison early and retrying an alternate stream all require the same English checks. Subtitle language is independent.
+- A silent film, a music-only sample, an inaccessible soundtrack or conflicting audio tracks can leave no usable source. Sampling cannot guarantee the language of every scene.
+
+These checks cover films and episodes in proxy mode. Standalone playback, Live TV and trailer previews have separate playback paths. Catalogues do not guarantee availability. Use sources you are authorised to access.
 
 ## Features
 
-- Films and series browsing, search, collections and continue watching.
-- Remote navigation, native HLS/DASH playback, subtitles and playback controls.
-- Optional server-side source discovery and daily verification.
-- A visible comparison of enabled sources before automatic playback, with up to 20 seconds of active testing per connected source and a 60-second overall deadline, cancellation and early selection.
-- Audio and video segment checks, tested HLS variant selection and fallback to alternate working streams.
-- Source availability diagnostics distinguish discovered entries from verified playback integrations.
+- Film and series discovery, search, collections and continue watching.
+- A focus-driven billboard with optional trailer previews and remote controls.
+- Native HLS and DASH playback, subtitles and automatic episode progression.
+- Live TV with a programme guide, channel numbers, favourites, a mini guide and alternative sources.
+- Daily server source discovery and playback health checks.
 
-Catalogues do not guarantee a playable stream. Source availability and language coverage vary by title and provider. This app does not bundle media, download torrents or unlock DRM.
-
-## Build
+## Build and test
 
 Install JDK 17 and Android SDK 35. Set `ANDROID_HOME` or configure `sdk.dir` in an untracked `local.properties` file.
 
 ```sh
-./gradlew assembleDebug testDebugUnitTest lint
+./gradlew assembleDebug testDebugUnitTest lint assembleDebugAndroidTest
 ```
 
-Use `gradlew.bat` on Windows. Debug builds use package `uk.kmay.media.debug`. Release builds use `uk.kmay.media`.
+Use `gradlew.bat` on Windows. Debug builds use `uk.kmay.media.debug`. The release package is `uk.kmay.media`.
 
-For your own signed release, provide an untracked `.signing/signing.properties` with `storeFile`, `storePassword`, `keyAlias` and `keyPassword`, then run `./gradlew assembleRelease`. The published app's private signing key is not included.
+For a signed release, provide `.signing/signing.properties` in the checkout or `~/.config/kmay/signing/signing.properties` with an absolute `storeFile` path and `storePassword`, `keyAlias` and `keyPassword`. Keep these files private. Run `./gradlew assembleRelease`.
 
-## Proxy
-
-See [server/README.md](server/README.md) for deployment. Runtime data, personal network configuration, passwords and private deployment tools are excluded from this repository.
-
-## Verification
-
-The app was exercised in BlueStacks; physical Fire TV hardware has not been tested. Server regression tests cover source selection, HLS audio/later-segment failures, cancellation, relay rewriting and alternate-stream fallback.
-
-```sh
-python -m pip install -r server/requirements.txt pytest pytest-asyncio httpx
-python -m pytest server/tests -q
-```
-
-Android instrumentation tests are in `app/src/androidTest`. The optional live proxy test accepts `proxyUrl` and `proxyToken` instrumentation arguments. Do not publish credentials in test logs or issues.
+For [proxy tests](server/README.md#verification) use Python 3.13, FFmpeg and ffprobe. For Android device tests, install FFmpeg with libx264, run `python tests/live_fixture.py` from the checkout and `adb reverse tcp:8799 tcp:8799`, then run `./gradlew connectedDebugAndroidTest`. Two additional playback tests accept `proxyUrl` and `proxyToken` instrumentation arguments. Use a test server and keep credentials out of shared logs. Some device tests load public sample media and catalogue data.

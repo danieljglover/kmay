@@ -14,6 +14,9 @@ import java.util.*;
 public class BrowserDeviceTest {
     final Instrumentation device=InstrumentationRegistry.getInstrumentation();
     final Context context=device.getTargetContext();
+    /** Leave the debug app like a fresh install, so fixture titles and test servers don't appear when it is opened by hand. */
+    static void forgetFixtures(){InstrumentationRegistry.getInstrumentation().getTargetContext().getSharedPreferences("kmay",0).edit().clear().commit();}
+    @org.junit.After public void cleanUp(){forgetFixtures();}
     JSONObject movie() throws Exception {return new JSONObject().put("id","open:fixture").put("type","movie").put("name","A very long title for the KMay television interface").put("_direct","https://example.invalid/test.mp4").put("description","A synopsis without artwork, rating or cast.");}
     MainActivity launch(JSONArray saved)throws Exception{
         assertTrue(context.getPackageName().endsWith(".debug"));
@@ -33,6 +36,7 @@ public class BrowserDeviceTest {
         prefs.edit().clear().commit();
     }
     @Test public void sidebarDetailsAndReturnRestoreFocus()throws Exception{
+        String installed=context.getPackageManager().getPackageInfo(context.getPackageName(),0).versionName;
         JSONObject m=movie();MainActivity a=launch(new JSONArray().put(m));
         try{
             device.runOnMainSync(()->{device.setInTouchMode(false);a.library();});device.waitForIdleSync();
@@ -46,6 +50,7 @@ public class BrowserDeviceTest {
                 find(a.root,"Toggle sidebar").performClick();assertTrue(a.prefs.getBoolean("sidebarCompact",false));
                 a.browser.collection="Weekend";a.browser.store.putStrings("collections",Arrays.asList("Weekend"));a.browser.store.toggle("collection:Weekend",m);a.library();assertNotNull(find(a.root,"Delete collection"));
                 a.settings();assertNotNull(find(a.root,"Autoplay next episode: on"));find(a.root,"Autoplay next episode: on").performClick();assertFalse(a.prefs.getBoolean("autoplayNext",true));
+                assertNotNull("Incorrect app version in Settings",find(a.root,"KMay "+installed+"  /  Made for Katie May"));
                 a.browser.customize();assertEquals("customize",a.page);assertNotNull(find(a.root,"Show"));
             });
         }finally{device.runOnMainSync(a::finish);}

@@ -50,21 +50,21 @@ def test_dash_segment_inheritance_and_number_format():
 
 
 @pytest.mark.asyncio
-async def test_probe_requires_dash_segment_bytes():
+async def test_probe_requires_dash_segment_bytes(english_dialogue):
     class Content:
         def __init__(self,raw):self.raw=raw
         async def read(self,n):return self.raw[:n]
     class Response:
         def __init__(self,url):
             self.url=url;self.status=200;self.headers={'Content-Type':'application/dash+xml' if url.endswith('.mpd') else 'video/mp4'}
-            self.content=Content(b'<MPD/>' if url.endswith('.mpd') else b'')
+            self.content=Content(b'<MPD/>' if url.endswith('.mpd') else b'sound' if url.endswith('en.m4s') else b'')
         def close(self):pass
     class Network:
         calls=[]
         async def open(self,url,headers):self.calls.append(url);return Response(url)
-        async def read(self,*a,**kw):return b'<MPD><Period><AdaptationSet><Representation><BaseURL>movie.mp4</BaseURL></Representation></AdaptationSet></Period></MPD>','https://cdn.example/x.mpd'
+        async def read(self,*a,**kw):return b'<MPD><Period><AdaptationSet contentType="audio" lang="en"><Representation><BaseURL>en.m4s</BaseURL></Representation></AdaptationSet><AdaptationSet contentType="video"><Representation><BaseURL>movie.mp4</BaseURL></Representation></AdaptationSet></Period></MPD>','https://cdn.example/x.mpd'
     n=Network()
-    with pytest.raises(ValueError,match='Media bytes unavailable'):await probe(n,{'url':'https://cdn.example/x.mpd'})
+    with pytest.raises(ValueError,match='Video segment unavailable'):await probe(n,{'url':'https://cdn.example/x.mpd'})
     assert n.calls[-1]=='https://cdn.example/movie.mp4'
 
 
@@ -100,7 +100,7 @@ async def test_fmhy_backup_is_one_family(tmp_path):
     assert len(d.candidates())==8
 
 @pytest.mark.asyncio
-async def test_hls_rejects_missing_later_segment():
+async def test_hls_rejects_missing_later_segment(english_dialogue):
     class Content:
         async def read(self,n):return b'#EXTM3U' if self.playlist else b'video bytes'
     class Response:
@@ -111,6 +111,11 @@ async def test_hls_rejects_missing_later_segment():
         def close(self):pass
     class Network:
         async def open(self,url,headers):return Response(url)
-        async def read(self,url,*a,**kw):return ('#EXTM3U\n'+''.join(f'#EXTINF:4,\n{i}.ts\n' for i in range(6))).encode(),url
+        async def read(self,url,*a,**kw):
+            if url.endswith('a.m3u8'):
+                return (b'#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="s",LANGUAGE="en",URI="sound.m3u8"\n'
+                        b'#EXT-X-STREAM-INF:BANDWIDTH=1000,AUDIO="s"\nv.m3u8\n'),url
+            if url.endswith('sound.m3u8'):return b'#EXTM3U\nsound.ts\n',url
+            return ('#EXTM3U\n'+''.join(f'#EXTINF:4,\n{i}.ts\n' for i in range(6))).encode(),url
     with pytest.raises(ValueError,match='Later media segment unavailable'):
         await probe(Network(),{'url':'https://cdn.example/a.m3u8'})

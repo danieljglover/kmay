@@ -1,7 +1,8 @@
 <resources>
     <style name="KMayTheme" parent="android:style/Theme.Material.NoActionBar">
-        <item name="android:colorAccent">#C9B5ED</item>
-        <item name="android:windowBackground">#101012</item>
+        <!-- Keep in step with TvStyle.ACCENT and TvStyle.BACKGROUND. -->
+        <item name="android:colorAccent">#F22233</item>
+        <item name="android:windowBackground">#0B0B0C</item>
         <item name="android:fontFamily">sans</item>
         <item name="android:windowActionModeOverlay">true</item>
     </style>

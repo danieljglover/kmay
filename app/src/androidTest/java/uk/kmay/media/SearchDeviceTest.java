@@ -16,6 +16,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Runs on Android, not the workstation JVM. Uses synthetic data only. */
 public class SearchDeviceTest {
+    @org.junit.After public void cleanUp(){BrowserDeviceTest.forgetFixtures();}
     @Test public void testRapidImeAndVoiceReplacementWithFocusedResults()throws Exception{
         android.app.Instrumentation device=InstrumentationRegistry.getInstrumentation();
         Context context=device.getTargetContext();assertTrue(context.getPackageName().endsWith(".debug"));

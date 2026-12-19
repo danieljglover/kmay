@@ -48,16 +48,16 @@ class Network:
             connector=aiohttp.TCPConnector(resolver=PublicResolver(), limit=32, ttl_dns_cache=30),
             timeout=aiohttp.ClientTimeout(total=None, connect=12, sock_read=25),
             cookie_jar=aiohttp.DummyCookieJar(), auto_decompress=True,
-            headers={'User-Agent': 'Mozilla/5.0 KMayProxy/1.1', 'Accept-Encoding': 'identity'})
+            headers={'User-Agent': 'Mozilla/5.0 KMayProxy/1.1', 'Accept-Encoding': 'identity', 'Accept-Language': 'en-GB,en;q=0.9'})
 
     async def close(self):
         await self.client.close()
 
-    async def open(self, url, headers=None, method='GET'):
+    async def open(self, url, headers=None, method='GET', data=None):
         headers = dict(headers or {})
         for _ in range(6):
             valid_url(url)
-            response = await self.client.request(method, url, headers=headers, allow_redirects=False)
+            response = await self.client.request(method, url, headers=headers, data=data, allow_redirects=False)
             if response.status not in (301, 302, 303, 307, 308):
                 return response
             target = urljoin(str(response.url), response.headers.get('Location', ''))
@@ -67,8 +67,8 @@ class Network:
             url = target
         raise ValueError('Too many upstream redirects')
 
-    async def read(self, url, headers=None, limit=4_000_000):
-        response = await self.open(url, headers)
+    async def read(self, url, headers=None, limit=4_000_000, data=None):
+        response = await self.open(url, headers, 'POST' if data is not None else 'GET', data)
         try:
             if response.status != 200:
                 raise ValueError(f'Upstream HTTP {response.status}')

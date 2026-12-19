@@ -30,7 +30,7 @@ public class SearchTest {
     SearchModel.Provider provider(){return new SearchModel.Provider("https://test.invalid","titles","movie","Test",true,Collections.emptyList());}
 
     @Test public void normalizationAndRanking()throws Exception{
-        assertEquals("amelie 2001",SearchModel.normalize("  Amélie — 2001  "));
+        assertEquals("amelie 2001",SearchModel.normalize("  Amélie \u2014 2001  "));
         assertEquals(0,SearchModel.rank("Amélie","amelie",false));
         assertEquals(1,SearchModel.rank("Alien Resurrection","alien",false));
         assertEquals(2,SearchModel.rank("The Alien","alien",false));

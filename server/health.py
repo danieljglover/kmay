@@ -5,18 +5,21 @@ from feeds import addon_id,eligibility,stream_types
 from discovery import safe_error
 from store import now
 from verification import probe
-from providers import HOSTED
+from audio import ENGLISH_REQUIRED
+from providers import HOSTED, kinds
 
 SAMPLES={
  'movie':[{'type':'movie','id':'tt0137523','tmdb_id':'550'},{'type':'movie','id':'tt0078748','tmdb_id':'348'},{'type':'movie','id':'tt0468569','tmdb_id':'155'}],
  'series':[{'type':'series','id':'tt4574334:1:1','tmdb_id':'66732','season':1,'episode':1},{'type':'series','id':'tt0903747:1:1','tmdb_id':'1396','season':1,'episode':1},{'type':'series','id':'tt0944947:1:1','tmdb_id':'1399','season':1,'episode':1}]}
 
 
-def save_health(store,key,kind,error=None):
+def save_health(store,key,kind,error=None,*,blocked=False):
     checks=store.get('health',{});old=checks.get(key,{})
     typed=dict(old.get('types',{}));previous=typed.get(kind,{})
     failures=previous.get('failures',0)+1 if error else 0
-    typed[kind]={'enabled':not error or (previous.get('enabled',False) and failures<3),'failures':failures,'checked_at':now()}
+    # Grace is only for transient failures. Language exclusions take effect immediately.
+    grace = previous.get('enabled',False) and failures < 3 and not blocked and error != ENGLISH_REQUIRED
+    typed[kind]={'enabled':not error or grace,'failures':failures,'checked_at':now()}
     if error:typed[kind]['error']=error
     else:typed[kind]['last_success']=now()
     checks[key]={'enabled':any(t['enabled'] for t in typed.values()),'types':typed,'checked_at':now(),
@@ -69,15 +72,19 @@ async def refresh_health(network,providers,store,discovery):
                 async with asyncio.timeout(25):raw,_=await network.read(c['manifest'])
                 manifest=json.loads(raw)
                 status,reason=eligibility(manifest)
-                if manual and status=='language_pending':status='queued'
+                if status == 'language_pending' and key in registered:
+                    registered[key]['language_blocked'] = True
+                    store.put('addons',providers.addons)
                 if status!='queued':
                     state(key,status=status,reason=reason,checked_at=now(),supported_types=list(stream_types(manifest)))
-                    if key in registered and not manual:
-                        for kind in ('movie','series'):save_health(store,key,kind,reason)
+                    if key in registered and (not manual or status == 'language_pending'):
+                        for kind in ('movie','series'):
+                            save_health(store,key,kind,reason,blocked=status == 'language_pending')
                     return
                 kinds=list(stream_types(manifest))
                 current=next((a for a in providers.addons if a['id']==key),{})
                 addon={**current,'id':key,'name':manifest['name'],'manifest':c['manifest'],'capabilities':stream_types(manifest),'managed_by':current.get('managed_by','manual' if manual else 'discovery')}
+                addon.pop('language_blocked', None)
                 # Prefer titles actually advertised by niche catalogs over unrelated blockbusters.
                 from urllib.parse import urlsplit,urlunsplit,quote
                 import re
@@ -90,13 +97,13 @@ async def refresh_health(network,providers,store,discovery):
                         endpoint=urlunsplit((u.scheme,u.netloc,base+'/catalog/'+kind+'/'+quote(catalog['id'],safe='')+'.json',u.query,''))
                         async with asyncio.timeout(15):raw,_=await network.read(endpoint)
                         ids=[m['id'] for m in json.loads(raw).get('metas',[]) if re.fullmatch(r'tt\d+',str(m.get('id','')))][:2]
-                        if ids:samples[kind]=[{'type':kind,'id':i+(':1:1' if kind=='series' else '')} for i in ids]+SAMPLES[kind][:1]
+                        if ids:samples[kind]=[{'type':kind,'id':i+':1:1','season':1,'episode':1} if kind=='series' else {'type':kind,'id':i} for i in ids]+SAMPLES[kind][:1]
                     except Exception:pass
                 addon['samples']=samples
                 providers.addons=[a for a in providers.addons if a['id']!=key]+[addon];store.put('addons',providers.addons)
                 await check_provider(network,providers,store,key,kinds)
                 check=store.get('health',{}).get(key,{})
-                state(key,status='enabled' if check.get('enabled') else 'unavailable',reason='Verified media bytes' if check.get('enabled') else 'No verified HTTP media',checked_at=now(),supported_types=kinds)
+                state(key,status='enabled' if check.get('enabled') else 'unavailable',reason='Verified English audio and video' if check.get('enabled') else 'No verified English stream',checked_at=now(),supported_types=kinds)
                 successes=[v['last_success'] for v in check.get('types',{}).values() if v.get('last_success')]
                 if successes:state(key,verified_at=max(successes))
             except Exception as exc:
@@ -104,8 +111,9 @@ async def refresh_health(network,providers,store,discovery):
                 if key in registered:
                     for kind in ('movie','series'):save_health(store,key,kind,safe_error(exc))
     async def builtins():
-        for key in ['open-film',*HOSTED]:
-            await check_provider(network,providers,store,key,['movie'] if key=='open-film' else ['movie','series'])
+        # Hosted players load concurrently within the browser's page limit.
+        await asyncio.gather(*(check_provider(network,providers,store,key,['movie'] if key=='open-film' else kinds(key))
+                               for key in ['open-film',*HOSTED]))
     tasks=[asyncio.create_task(builtins())]+[asyncio.create_task(check_candidate(c)) for c in selected]
     selected_ids={c['id'] for c in selected}
     for addon in list(providers.addons):

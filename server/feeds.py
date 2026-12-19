@@ -1,15 +1,16 @@
 """Source-specific directory parsers. Published manifests remain unmodified internally."""
 import hashlib
+import audio
 import json
 import re
 from urllib.parse import urljoin, urlsplit
 from bs4 import BeautifulSoup
 from network import valid_url
+from providers import adapter_for
 
 COMMUNITY = 'https://stremio-addons.net/api/manifest.json'
 ELFHOSTED = 'https://stremio-addons-guide.elfhosted.com/'
 FMHY_BACKUP = 'https://raw.githubusercontent.com/wiki/fmhy/FMHY/Streaming.md'
-ADAPTERS = {'www.rivestream.app':'rive','rivestream.app':'rive','vidlink.pro':'vidlink','vidfast.pro':'vidfast'}
 IGNORE = {'reddit.com','www.reddit.com','github.com','discord.com','discord.gg','youtube.com','www.youtube.com'}
 
 
@@ -21,7 +22,7 @@ def candidate(url, name, source, manifest=None):
     url = valid_url(url)
     p = urlsplit(url)
     return {'id':addon_id(manifest) if manifest else p.hostname,'name':str(name)[:160],
-            'url':f'{p.scheme}://{p.netloc}','manifest':manifest,'adapter':ADAPTERS.get(p.hostname),'origin':source}
+            'url':f'{p.scheme}://{p.netloc}','manifest':manifest,'adapter':adapter_for(url),'origin':source}
 
 
 def parse_links(html, source):
@@ -37,6 +38,8 @@ def parse_links(html, source):
             name = a.get_text(' ',strip=True)
             if not name:continue
             item = candidate(url,name,source,url if p.path.endswith('/manifest.json') else None)
+            heading = a.find_previous('h2')
+            if heading:item['section'] = heading.get_text(' ',strip=True)[:120]
             links[item['id']] = item
         except (ValueError,TypeError):continue
     return list(links.values())
@@ -91,12 +94,37 @@ def eligibility(manifest):
     text=' '.join(str(manifest.get(k,'')) for k in ('name','description','languages','language')).lower()
     if re.search(r'porn|hentai|\b(nsfw|xxx|adult)\b',text):return 'out_of_scope','Adult catalog'
     if not stream_types(manifest):return 'incompatible','No movie/series stream resource for IMDb identifiers'
-    if not re.search(r'\b(english|multilingual|multi-language|multi language)\b|[\'\"]en[\'\"]',text):
-        languages=str(manifest.get('languages',manifest.get('language',''))).lower()
-        if re.search(r'\b(french|fran[cç]ais|spanish|espa[nñ]ol|castellano|latino|portuguese|portugu[eê]s|russian|german|deutsch|italian|italiano|telugu|hindi|korean|arabic|persian|vietnamese|turkish)\b',text) or re.search(r'\b(fr|es|pt|ru|de|it|ar|fa|vi|tr|ko|hi|te)\b',languages):
-            return 'language_pending','Declared language does not include English'
-        return 'queued','Language unspecified; HTTP playback verification pending'
+    language = audio.declared(manifest)
+    description = audio.SUBTITLES.sub(' ',text)
+    if language is False or (language is None and not audio.ENGLISH_WORD.search(description)
+                             and audio.FOREIGN_NAME.search(description)):
+        return 'language_pending','Declared audio does not include English'
+    if language is None and not audio.ENGLISH_WORD.search(description):
+        return 'queued','Language unspecified. Check audio metadata first'
     return 'queued','Playback verification pending'
+
+
+# Listed streaming websites checked from the proxy that cannot be adapters (October 2026).
+SITE_STATUS={**{host:('unavailable','Blocked in the UK (HTTP 451)') for host in
+                ('popcornmovies.ac','flixer.gd','aether.bar','nepu.io','bstsrs.in')},
+             'bingebox.to':('unavailable','Refuses this server (HTTP 403)'),
+             'overlook.cx':('unavailable','Video segments are blocked by Cloudflare for this server'),
+             'primewire.nexus':('incompatible','Mirror list; its player links file hosts behind a browser challenge'),
+             'ww.yesmovies.ag':('incompatible','Search-only website without film/series identifiers')}
+
+
+def site_status(url):
+    return SITE_STATUS.get(urlsplit(url).hostname or '')
+
+
+def section_status(section):
+    """Directory sections that can never be a streaming adapter."""
+    value=(section or '').lower()
+    if 'documentar' in value:return 'incompatible','Separate documentary catalogue, not matched to film/series identifiers'
+    if 'torrent' in value or 'p2p' in value:return 'incompatible','Torrent site; playback needs a paid debrid service'
+    if 'download' in value or 'ddl' in value:return 'incompatible','Download site, not a streaming player'
+    if 'tracking' in value or 'media server' in value:return 'out_of_scope','Tracking or media-server software'
+    return None
 
 
 def public_candidate(item):

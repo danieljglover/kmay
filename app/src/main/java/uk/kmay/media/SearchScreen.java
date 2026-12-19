@@ -74,7 +74,7 @@ final class SearchScreen implements AutoCloseable {
         updateFilters();
         recent=app.column();panel.addView(recent);
         status=app.text("Search your catalogues, saved titles and viewing history.",14,MainActivity.MUTED);status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);panel.addView(status);
-        grid=new RecyclerView(app);grid.setId(View.generateViewId());grid.setLayoutManager(new GridLayoutManager(app,Math.max(3,(int)((app.getResources().getDisplayMetrics().widthPixels/app.getResources().getDisplayMetrics().density-230)/138))));grid.setItemAnimator(null);grid.setClipToPadding(false);grid.setPadding(app.dp(3),app.dp(5),app.dp(3),app.dp(5));adapter=new Cards();grid.setAdapter(adapter);panel.addView(grid,new LinearLayout.LayoutParams(-1,0,1));
+        grid=new RecyclerView(app);grid.setId(View.generateViewId());grid.setLayoutManager(new GridLayoutManager(app,Math.max(3,(int)((app.getResources().getDisplayMetrics().widthPixels/app.getResources().getDisplayMetrics().density-230)/138))));grid.setItemAnimator(null);grid.setClipToPadding(false);grid.setPadding(app.dp(8),app.dp(14),app.dp(8),app.dp(14));adapter=new Cards();grid.setAdapter(adapter);panel.addView(grid,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout controls=app.row();panel.addView(controls);
         retry=app.button("Retry failed",this::retry);more=app.button("Load more",this::more);controls.addView(retry);controls.addView(more);retry.setVisibility(View.GONE);more.setVisibility(View.GONE);
         input.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){
@@ -87,7 +87,7 @@ final class SearchScreen implements AutoCloseable {
             if(action==EditorInfo.IME_ACTION_SEARCH||(event!=null&&event.getKeyCode()==KeyEvent.KEYCODE_ENTER&&event.getAction()==KeyEvent.ACTION_UP)){submit();return true;}return false;
         });
     }
-    void updateFilters(){for(int i=0;i<filters.size();i++){Button b=filters.get(i);boolean selected=type.equals(new String[]{"","movie","series"}[i]);b.setText((selected?"✓ ":"")+b.getTag());b.setContentDescription(b.getTag()+(selected?", selected":""));}}
+    void updateFilters(){for(int i=0;i<filters.size();i++){Button b=filters.get(i);boolean selected=type.equals(new String[]{"","movie","series"}[i]);b.setText((selected?"✓ ":"")+b.getTag());app.style.button(b,selected);if(!selected)app.style.secondary(b);b.setContentDescription(b.getTag()+(selected?", selected":""));}}
     void submit(){
         hideKeyboard();run(true);remember();
         int submittedGeneration=repository.generation;
@@ -181,16 +181,16 @@ final class SearchScreen implements AutoCloseable {
 
     final class Cards extends RecyclerView.Adapter<Card> {
         @Override public Card onCreateViewHolder(ViewGroup parent,int type){
-            LinearLayout card=app.column();card.setFocusable(true);card.setClickable(true);card.setBackground(app.focusBg());card.setPadding(app.dp(5),app.dp(5),app.dp(5),app.dp(5));
+            LinearLayout card=app.column();card.setFocusable(true);card.setClickable(true);card.setPadding(app.dp(5),app.dp(5),app.dp(5),app.dp(5));
             RecyclerView.LayoutParams lp=new RecyclerView.LayoutParams(-1,app.dp(240));lp.setMargins(app.dp(4),app.dp(4),app.dp(4),app.dp(8));card.setLayoutParams(lp);
-            ImageView image=new ImageView(app);image.setScaleType(ImageView.ScaleType.CENTER_CROP);card.addView(image,new LinearLayout.LayoutParams(-1,app.dp(163)));image.setBackground(app.style.surface(MainActivity.PANEL,0,4));image.setClipToOutline(true);
-            TextView title=app.text("",14,MainActivity.INK);title.setMinLines(2);title.setMaxLines(2);title.setEllipsize(android.text.TextUtils.TruncateAt.END);card.addView(title);
+            ImageView image=new ImageView(app);image.setScaleType(ImageView.ScaleType.CENTER_CROP);card.addView(image,new LinearLayout.LayoutParams(-1,app.dp(163)));
+            TextView title=app.text("",14,MainActivity.INK);title.setMinLines(2);title.setMaxLines(2);title.setEllipsize(android.text.TextUtils.TruncateAt.END);card.addView(title);app.style.poster(card,image,title);
             TextView info=app.text("",11,MainActivity.MUTED);info.setMaxLines(1);info.setEllipsize(android.text.TextUtils.TruncateAt.END);card.addView(info);return new Card(card,image,title,info);
         }
         @Override public void onBindViewHolder(Card holder,int position){
             SearchModel.Result result=displayed.get(position);JSONObject item=result.item();
             holder.title.setText(item.optString("name"));holder.info.setText(item.optString("year",item.optString("releaseInfo"))+" · "+(item.optString("type").equals("series")?"Series":"Film"));
-            Glide.with(app).load(item.optString("poster")).placeholder(app.shape(MainActivity.PANEL,0)).error(app.shape(MainActivity.PANEL,0)).into(holder.image);
+            Glide.with(app).load(item.optString("poster")).placeholder(app.shape(TvStyle.PLACEHOLDER,0)).error(app.shape(TvStyle.PLACEHOLDER,0)).into(holder.image);
             holder.itemView.setContentDescription(item.optString("name")+", "+holder.info.getText());
             holder.itemView.setOnFocusChangeListener((v,focused)->{if(focused){focusedKey=result.key;v.post(()->{if(v.hasFocus())v.requestRectangleOnScreen(new Rect(0,0,v.getWidth(),v.getHeight()),true);});}});
             holder.itemView.setOnClickListener(v->{

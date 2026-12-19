@@ -21,6 +21,7 @@ public class MainActivity extends Activity {
     final Handler handler=new Handler(Looper.getMainLooper());
     SharedPreferences prefs;
     BrowserScreen browser;
+    LiveScreen liveScreen;
     final TvStyle style=new TvStyle(this);
     LinearLayout root,body,nav;
     int generation=0;
@@ -28,6 +29,7 @@ public class MainActivity extends Activity {
     JSONObject selected;
     String videoId="",videoLabel="";
     PlayerScreen playback;
+    Trailer trailer;
     SearchScreen searchScreen;
     ComparisonScreen comparison;
     boolean searchOrigin=false;
@@ -41,16 +43,18 @@ public class MainActivity extends Activity {
     Set<String> attemptedStreams=new HashSet<>();
 
     @Override public void onCreate(Bundle state) {
-        super.onCreate(state);prefs=getSharedPreferences("kmay",MODE_PRIVATE);browser=new BrowserScreen(this);
+        super.onCreate(state);prefs=getSharedPreferences("kmay",MODE_PRIVATE);trailer=new Trailer(this);browser=new BrowserScreen(this);liveScreen=new LiveScreen(this);
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN,WindowManager.LayoutParams.FLAG_FULLSCREEN);
         getWindow().getDecorView().setSystemUiVisibility(5894);
         home();
     }
+    /** Every page change passes here, including Search and Back from details, which skip the shell. */
+    @Override public void setContentView(View view){if(trailer!=null)trailer.orphan();super.setContentView(view);}
     int dp(float x){return (int)(x*getResources().getDisplayMetrics().density+.5f);}
     TextView text(String s,int size,int color){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);t.setIncludeFontPadding(false);t.setTypeface(Typeface.create("sans-serif",Typeface.NORMAL));t.setPadding(0,dp(4),0,dp(4));return t;}
     LinearLayout column(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
     LinearLayout row(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.HORIZONTAL);l.setGravity(Gravity.CENTER_VERTICAL);return l;}
-    GradientDrawable shape(int color,int stroke){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(8));if(stroke!=0)d.setStroke(dp(2),stroke);return d;}
+    GradientDrawable shape(int color,int stroke){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(TvStyle.RADIUS));if(stroke!=0)d.setStroke(dp(2),stroke);return d;}
     StateListDrawable focusBg(){return style.background(0,false);}
     Button button(String label,Runnable action){Button b=new Button(this);b.setText(label);b.setAllCaps(false);style.button(b,false);b.setOnClickListener(v->action.run());LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,dp(44));lp.setMargins(0,dp(4),dp(10),dp(4));b.setLayoutParams(lp);return b;}
     LinearLayout dialogForm(View... fields){
@@ -59,9 +63,9 @@ public class MainActivity extends Activity {
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.setMargins(0,0,0,dp(8));form.addView(field,lp);}
         return form;
     }
-    TextView sectionTitle(String label){TextView t=text(label,19,INK);t.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));t.setPadding(0,dp(24),0,dp(10));return t;}
+    TextView sectionTitle(String label){TextView t=text(label,20,INK);t.setTypeface(Typeface.create("sans-serif",Typeface.BOLD));t.setPadding(0,dp(24),0,dp(10));return t;}
     void shell(String name){browser.shell(name);}
-    void heading(String title,String sub){TextView h=text(title,32,INK);h.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));h.setLetterSpacing(-.025f);body.addView(h);if(!sub.isEmpty())body.addView(text(sub,13,MUTED));}
+    void heading(String title,String sub){TextView h=text(title,34,INK);h.setTypeface(Typeface.create("sans-serif-condensed",Typeface.BOLD));h.setLetterSpacing(-.01f);body.addView(h);if(!sub.isEmpty())body.addView(text(sub,13,MUTED));}
     void home(){browser.home();}
     void cards(LinearLayout section,List<JSONObject> items,boolean resume){browser.cards(section,items,resume,false);}
     void posterRow(String title,List<JSONObject> items,boolean resume){browser.rail(title,items,resume);}
@@ -79,11 +83,13 @@ public class MainActivity extends Activity {
     JSONObject searchMetadata(JSONObject item)throws Exception{
         List<JSONObject> alternatives=new ArrayList<>();alternatives.add(item);
         alternatives.addAll(Net.objects(item.optJSONArray("_searchAlternatives")));
+        // Lists such as the Discover charts carry no seasons or episodes; IMDb titles get them from Cinemeta.
+        if(item.optString("id").startsWith("tt"))alternatives.add(new JSONObject().put("id",item.optString("id")).put("type",item.optString("type","movie")).put("_base",Net.CATALOG));
         Set<String> tried=new HashSet<>();Exception failure=null;
         for(JSONObject candidate:alternatives){
             String base=candidate.optString("_base",Net.CATALOG);
             String id=candidate.optString("id"),type=candidate.optString("type","movie");
-            if(!tried.add(base+"|"+type+"|"+id))continue;
+            if(base.equals(CatalogRepository.TRENDING)||!tried.add(base+"|"+type+"|"+id))continue;
             try{
                 JSONObject full=Net.json(base+"/meta/"+Net.segment(type)+"/"+Net.segment(id)+".json").getJSONObject("meta");
                 full.put("_base",base);if(!full.has("id"))full.put("id",id);if(!full.has("type"))full.put("type",type);
@@ -106,22 +112,23 @@ public class MainActivity extends Activity {
     boolean isSaved(JSONObject m){return browser.store.contains("saved",m);}
     void toggleSaved(JSONObject m){browser.store.toggle("saved",m);}
     void library(){browser.library();}
-    void remember(long position,long duration){browser.store.remember(selected,videoId,videoLabel,position,duration);}
+    void remember(long position,long duration){if(selected!=null&&selected.optString("type").equals("live"))return;browser.store.remember(selected,videoId,videoLabel,position,duration);}
     void sources(boolean auto){
         shell("sources");automatic=auto;autoStarted=false;resolved=new ArrayList<>();streamKeys.clear();attemptedProviders.clear();attemptedStreams.clear();pending=0;
-        heading(selected.optString("name"),videoLabel);sourceStatus=text("Finding playback options…",15,MUTED);body.addView(sourceStatus);sourceList=column();body.addView(sourceList);
+        sourceList=column();
+        // The comparison draws its own header over the title's artwork; its streams stay off screen in sourceList.
         if(auto&&prefs.getBoolean("proxyEnabled",false)){comparison=new ComparisonScreen(this);comparison.start();return;}
+        heading(selected.optString("name"),videoLabel);sourceStatus=text("Finding playback options…",15,MUTED);body.addView(sourceStatus);body.addView(sourceList);
         body.addView(button("Refresh sources",()->sources(false)));body.addView(button("Source settings",this::settings));int g=generation;
         if(prefs.getBoolean("proxyEnabled",false)){proxySources(g);return;}
         if(selected.has("_direct")){try{addStream(new JSONObject().put("name","Open film · direct HD").put("url",selected.getString("_direct")),"Blender open films");}catch(Exception ignored){}}
         for(JSONObject addon:Net.objects(arrayPref("addons"))){JSONObject manifest=addon.optJSONObject("manifest");if(manifest==null||!Net.supports(manifest,"stream",selected.optString("type","movie"),videoId))continue;pending++;String url=addon.optString("base")+"/stream/"+Net.segment(selected.optString("type","movie"))+"/"+Net.segment(videoId)+".json";jobs.execute(()->{try{List<JSONObject> streams=Net.objects(Net.json(url).optJSONArray("streams"));runOnUiThread(()->{if(g!=generation)return;pending--;for(JSONObject s:streams)addStream(s,manifest.optString("name"));updateSources();});}catch(Exception e){runOnUiThread(()->{if(g!=generation)return;pending--;sourceList.addView(text(manifest.optString("name")+": "+Net.message(e),13,MUTED));updateSources();});}});}
         if(!selected.has("_direct")&&prefs.getBoolean("webSources",true)){
-            String tmdb=selected.optString("moviedb_id","");String type=selected.optString("type","movie");String[] parts=videoId.split(":");String suffix=type.equals("series")&&parts.length>=3?"/"+parts[parts.length-2]+"/"+parts[parts.length-1]:"";
-            if(!tmdb.isEmpty()&&(!type.equals("series")||!suffix.isEmpty())){
-                String kind=type.equals("series")?"tv":"movie";
-                String rive="https://www.rivestream.app/embed?type="+kind+"&id="+tmdb+(suffix.isEmpty()?"":"&season="+parts[parts.length-2]+"&episode="+parts[parts.length-1]);
-                try{addStream(new JSONObject().put("name","Rive").put("_web",true).put("url",rive).put("description","Champagne-listed · multi-source hosted player"),"Rive");}catch(Exception ignored){}
-                for(String host:new String[]{"vidlink.pro","vidfast.pro"})try{addStream(new JSONObject().put("name",host.equals("vidlink.pro")?"VidLink":"VidFast").put("_web",true).put("url","https://"+host+"/"+kind+"/"+tmdb+suffix+"?autoplay=true").put("description","Hosted player · availability depends on the service"),host);}catch(Exception ignored){}
+            boolean series=selected.optString("type","movie").equals("series");String[] parts=videoId.split(":");
+            String season=series&&parts.length>=3?parts[parts.length-2]:null,episode=series&&parts.length>=3?parts[parts.length-1]:null;
+            for(HostedPlayers.Player p:HostedPlayers.ALL){
+                String url=HostedPlayers.url(p,series,selected.optString("moviedb_id",""),selected.optString("imdb_id",parts[0]),season,episode);
+                if(url!=null)try{addStream(new JSONObject().put("name",p.name).put("_web",true).put("_page",p.page).put("url",url).put("description",p.description),p.id);}catch(Exception ignored){}
             }
         }
         updateSources();
@@ -139,6 +146,14 @@ public class MainActivity extends Activity {
     }
     void play(JSONObject stream){
         if(stream.optBoolean("_resolve")){resolveProxy(stream);return;}
+        boolean live=stream.optBoolean("live")&&selected!=null&&"live".equals(selected.optString("type"));
+        if(!live&&prefs.getBoolean("proxyEnabled",false)&&!EnglishAudio.verified(stream)){
+            if(sourceStatus!=null)sourceStatus.setText(EnglishAudio.NONE);
+            toast(EnglishAudio.NONE);
+            return;
+        }
+        // One decoder at a time: the trailer preview goes before full playback starts.
+        trailer.release();
         if(searchScreen!=null)searchScreen.hide();generation++;page="player";attemptedProviders.add(stream.optString("_provider"));attemptedStreams.add(stream.optString("url"));playback=new PlayerScreen(this,stream,videoId,videoLabel);playback.show();
     }
     void proxySources(int g){
@@ -146,12 +161,12 @@ public class MainActivity extends Activity {
         final JSONObject title;
         try{title=ProxyClient.title(this);}catch(Exception e){pending=0;sourceStatus.setText("This title has incomplete episode information.");return;}
         jobs.execute(()->{try{
-            JSONObject status=ProxyClient.request(this,"/v1/status",null);if(status.optInt("api_version")!=1)throw new Exception("Incompatible server API version.");
+            JSONObject status=ProxyClient.request(this,"/v1/status",null);EnglishAudio.requireProxy(status);
             JSONObject response=ProxyClient.request(this,"/v1/resolve",title);
             runOnUiThread(()->{if(g!=generation)return;pending=0;
-                for(JSONObject s:Net.objects(response.optJSONArray("streams")))addStream(s,s.optString("provider_id"));
+                for(JSONObject s:EnglishAudio.streams(response.optJSONArray("streams")))addStream(s,s.optString("provider_id"));
                 for(JSONObject p:Net.objects(response.optJSONArray("providers")))try{addStream(new JSONObject().put("url",prefs.getString("proxyUrl","")+"/#"+p.getString("id")).put("name",p.optString("name")).put("description","Resolve through your media server").put("_resolve",true),p.getString("id"));}catch(Exception ignored){}
-                updateSources();if(resolved.isEmpty())sourceStatus.setText("No verified sources are available. Test the server connection or refresh server sources in Settings.");
+                updateSources();if(resolved.isEmpty())sourceStatus.setText("No sources with verified English dialogue. Check the server or refresh sources in Settings.");
             });
         }catch(Exception e){runOnUiThread(()->{if(g!=generation)return;pending=0;sourceStatus.setText("Server unavailable: "+Net.message(e)+" Use Refresh sources to retry.");});}});
     }
@@ -161,16 +176,16 @@ public class MainActivity extends Activity {
         final JSONObject title;
         try{title=ProxyClient.title(this).put("provider_id",candidate.optString("_provider"));}catch(Exception e){toast("Incomplete title information");return;}
         jobs.execute(()->{try{
-            JSONObject response=ProxyClient.request(this,"/v1/resolve",title);JSONArray streams=response.optJSONArray("streams");
-            if(streams==null||streams.length()==0)throw new Exception("This provider has no playable stream for this title.");
-            JSONObject stream=streams.getJSONObject(0);stream.put("_provider",candidate.optString("_provider"));
+            JSONObject response=ProxyClient.request(this,"/v1/resolve",title);List<JSONObject> streams=EnglishAudio.streams(response.optJSONArray("streams"));
+            if(streams.isEmpty())throw new Exception(EnglishAudio.NONE+".");
+            JSONObject stream=streams.get(0);stream.put("_provider",candidate.optString("_provider"));
             runOnUiThread(()->{if(g==generation)play(stream);});
         }catch(Exception e){runOnUiThread(()->{if(g!=generation)return;if(automatic){for(JSONObject next:resolved)if(!attemptedProviders.contains(next.optString("_provider"))){resolveProxy(next);return;}}sourceStatus.setText(Net.message(e)+" Choose another source or refresh.");});}});
     }
-    void sourceWorked(JSONObject stream){prefs.edit().putString("preferred:"+selected.optString("type"),stream.optString("_provider")).apply();}
+    void sourceWorked(JSONObject stream){if(stream.optBoolean("live"))return;prefs.edit().putString("preferred:"+selected.optString("type"),stream.optString("_provider")).apply();}
     JSONObject nextUntestedSource(){for(JSONObject s:resolved)if(s.optBoolean("_resolve")?!attemptedProviders.contains(s.optString("_provider")):!attemptedStreams.contains(s.optString("url")))return s;return null;}
     boolean tryNextSource(PlayerScreen failed){if(!automatic||playback!=failed)return false;JSONObject next=nextUntestedSource();if(next!=null){failed.close();playback=null;toast("Trying another tested stream…");play(next);return true;}closePlayer();toast("These sources are unavailable right now. Try again later or choose another title.");return true;}
-    void closePlayer(){if(playback!=null){playback.close();playback=null;}getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);sources(false);}
+    void closePlayer(){if(playback!=null&&playback.docked){liveScreen.stopPreview();return;}boolean live=playback!=null&&playback.stream.optBoolean("live");if(playback!=null){playback.close();playback=null;}getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);if(live)liveScreen.restore();else sources(false);}
     void settings(){browser.settings();}
     void addAddon(){
         if(prefs.getBoolean("proxyEnabled",false)){ProxySettings.addSource(this);return;}
@@ -183,15 +198,26 @@ public class MainActivity extends Activity {
     void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     @Override public void onBackPressed(){
         android.util.Log.i("KMayNavigation","back page="+page+" search="+searchOrigin+" generation="+generation);
-        if(playback!=null){closePlayer();return;}
+        if(playback!=null){
+            if(liveScreen.banner.visible()){liveScreen.banner.hide();return;}
+            // Live TV: Back from full screen shows the guide with this channel still playing in its preview box.
+            if(playback.docked){if(!liveScreen.back())liveScreen.stopPreview();return;}
+            if(playback.stream.optBoolean("live")&&playback.player!=null){liveScreen.dock();return;}
+            closePlayer();return;
+        }
+        if(page.equals("live")&&liveScreen.back())return;
+        if(page.equals("liveLoading")){liveScreen.restore();return;}
+        if(page.equals("liveSources")){liveScreen.show();return;}
         if(page.equals("sources")&&selected!=null){details(selected);return;}
         if(page.equals("details")){if(searchOrigin)search();else if(!browser.restore())home();return;}
         if(page.equals("customize")||page.equals("sourceSettings")){settings();return;}
+        if(browser.billboard!=null&&browser.billboard.backToTop())return;
         if(!page.equals("home")||!filter.isEmpty()){filter="";query="";genre="";home();return;}
         new AlertDialog.Builder(this).setTitle("All done for tonight?").setPositiveButton("Exit",(d,w)->finish()).setNegativeButton("Keep browsing",null).show();
     }
     @Override public boolean dispatchKeyEvent(KeyEvent e){if(playback!=null&&playback.key(e))return true;return super.dispatchKeyEvent(e);}
-    @Override protected void onPause(){super.onPause();if(playback!=null)playback.pause();}
-    @Override protected void onResume(){super.onResume();if(playback!=null)playback.resume();}
-    @Override protected void onDestroy(){if(comparison!=null)comparison.cancel();if(searchScreen!=null)searchScreen.close();if(playback!=null)playback.close();jobs.shutdownNow();handler.removeCallbacksAndMessages(null);super.onDestroy();}
+    @Override protected void onPause(){super.onPause();if(liveScreen!=null)liveScreen.foreground=false;if(playback!=null)playback.pause();trailer.release();}
+    @Override protected void onResume(){super.onResume();if(liveScreen!=null)liveScreen.foreground=true;if(playback!=null)playback.resume();else browser.resumePreview();}
+    @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(trailer!=null)trailer.windowFocus(focused);}
+    @Override protected void onDestroy(){if(liveScreen!=null)liveScreen.close();if(comparison!=null)comparison.cancel();if(searchScreen!=null)searchScreen.close();if(playback!=null)playback.close();trailer.release();jobs.shutdownNow();handler.removeCallbacksAndMessages(null);super.onDestroy();}
 }

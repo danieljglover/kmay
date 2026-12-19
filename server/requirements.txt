@@ -5,3 +5,8 @@ beautifulsoup4==4.15.0
 defusedxml==0.7.1
 playwright==1.64.1
 tzdata==2026.5
+faster-whisper==1.2.1
+ctranslate2==4.9.4
+av==19.1.0
+numpy==2.5.5
+onnxruntime==1.32.0

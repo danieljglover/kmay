@@ -75,7 +75,10 @@ final class ProxySettings {
             JSONObject response=ProxyClient.request(a,"/v1/status",null);
             if(response.optInt("api_version")!=1)throw new Exception("Incompatible server API version.");
             String updated=response.isNull("last_successful_update")?"Not yet completed":response.optString("last_successful_update");
-            String message="Connected\nLast source update: "+updated+"\n"+(response.optBoolean("refreshing")?"Refresh in progress":"Daily refresh at 04:00 London time");
+            String dialogue;
+            try{EnglishAudio.requireProxy(response);dialogue="English dialogue checks are ready.";}
+            catch(java.io.IOException error){dialogue=error.getMessage();}
+            String message="Connected\n"+dialogue+"\nLast source update: "+updated+"\n"+(response.optBoolean("refreshing")?"Refresh in progress":"Daily refresh at 04:00 London time");
             a.runOnUiThread(()->{if(g==a.generation)new AlertDialog.Builder(a).setTitle("Media server").setMessage(message).setPositiveButton("OK",null).show();});
         }catch(Exception e){a.runOnUiThread(()->{if(g==a.generation)new AlertDialog.Builder(a).setTitle("Server unavailable").setMessage(Net.message(e)).setPositiveButton("Retry",(d,w)->status(a,refresh)).setNegativeButton("Close",null).show();});}});
     }
